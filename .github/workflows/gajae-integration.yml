@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'profiles/gajae.json'
+      - 'Dockerfile'
       - '.github/workflows/gajae-integration.yml'
 permissions:
   contents: read
@@ -25,6 +26,10 @@ jobs:
             -v "$PWD/qa-integration:/integration" qa-selfreview \
             -m selfreview.integration --config /profile.json --data /integration --project gajae \
             --cases browser-render browser-reload mode-switch mode-reload acp-route mobile-shell
+      - name: Show setup and service diagnostics
+        if: failure()
+        run: |
+          find qa-integration/evidence -type f \( -name 'setup-*.log' -o -name 'service.log' -o -name 'checkout.log' \) -print -exec tail -n 70 {} \; || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
