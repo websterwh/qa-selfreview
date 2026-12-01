@@ -48,6 +48,17 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger.scan("demo")[0]["features"],["demo"])
         with self.assertRaises(ValueError):
             self.ledger.enqueue("demo",mode="selected",case_ids=["missing"])
+    def test_generated_browser_test(self):
+        p=self.config["projects"]["demo"]
+        steps=[{"action":"goto","path":"/"},{"action":"visible","selector":"h1"}]
+        with self.assertRaises(ValueError):
+            self.ledger.add_browser_test("demo","ui","demo",steps)
+        p["allow_generated_browser_tests"]=True
+        p["service"]={"argv":["python3","-m","http.server"],"url":"http://127.0.0.1:8000/"}
+        self.ledger.add_browser_test("demo","ui","demo",steps)
+        self.assertIn("ui",[c["id"] for c in self.ledger.status("demo")["cases"]])
+        with self.assertRaises(ValueError):
+            self.ledger.add_browser_test("demo","ui","demo",steps)
     def test_restart(self):
         run=self.ledger.enqueue("demo")["run"]
         with self.ledger.db() as db:

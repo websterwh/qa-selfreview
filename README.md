@@ -76,3 +76,7 @@ The supervisor intentionally does not edit or merge production code, accept arbi
 python -m unittest discover -s tests -v
 python -m unittest discover -s tests -p browser_smoke.py -v
 ```
+
+## Gajae profile
+
+Copy profiles/gajae.json to config.json for a profile using the actual isolated launcher and full verify command. The image includes Rust 1.85.1. The profile is not yet validated end to end against Gajae. With allow_generated_browser_tests enabled, qa_add_browser_test appends new browser scenarios; existing definitions cannot be overwritten via MCP.

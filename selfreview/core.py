@@ -22,7 +22,7 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 def git(repo, *args):
-    return subprocess.check_output(["git", "-C", str(repo), *args], text=True, timeout=90).strip()
+    return subprocess.check_output(["git", "-c", "safe.directory="+str(Path(repo).resolve()), "-C", str(repo), *args], text=True, timeout=90).strip()
 
 def stop_process(proc):
     if proc.poll() is not None:
@@ -62,6 +62,7 @@ class Ledger:
               CREATE TABLE IF NOT EXISTS results(run TEXT, case_id TEXT, feature TEXT,
                   fingerprint TEXT, status TEXT, evidence TEXT, started TEXT, finished TEXT,
                   PRIMARY KEY(run,case_id));
+              CREATE TABLE IF NOT EXISTS generated_tests(project TEXT, id TEXT, definition TEXT, PRIMARY KEY(project,id));
               CREATE TABLE IF NOT EXISTS issues(id TEXT PRIMARY KEY, project TEXT,
                   feature TEXT, title TEXT, reproduction TEXT, failing_run TEXT,
                   case_id TEXT, fix_sha TEXT, verifying_run TEXT, created TEXT);
@@ -83,7 +84,12 @@ class Ledger:
 
     def project(self, name):
         try:
-            return self.config["projects"][name]
+            p = dict(self.config["projects"][name])
+            if p.get("allow_generated_browser_tests"):
+                with self.db() as db:
+                    extra = [json.loads(r["definition"]) for r in db.execute("SELECT definition FROM generated_tests WHERE project=? ORDER BY id",(name,))]
+                p["tests"] = p.get("tests",[]) + extra
+            return p
         except KeyError:
             raise ValueError("Unknown configured project") from None
 
@@ -122,6 +128,28 @@ class Ledger:
             raise ValueError("Test IDs must be unique safe identifiers")
         return cases
 
+    def add_browser_test(self, project, test_id, feature, steps):
+        p = self.project(project)
+        if not p.get("allow_generated_browser_tests") or not p.get("service"):
+            raise ValueError("Operator must enable generated browser tests and configure a test service")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}",test_id) or test_id in {c["id"] for c in self.cases(p)}:
+            raise ValueError("Test ID invalid or already registered")
+        if feature not in {f["id"] for f in p.get("features",[])}:
+            raise ValueError("Unknown feature")
+        actions={"goto","reload","click","fill","press","visible","hidden","text","count"}
+        if not isinstance(steps,list) or not 1<=len(steps)<=50:
+            raise ValueError("Provide 1-50 browser steps")
+        if not all(isinstance(s,dict) and s.get("action") in actions for s in steps):
+            raise ValueError("Unknown step")
+        if not any(s["action"] in {"visible","hidden","text","count"} for s in steps):
+            raise ValueError("At least one assertion required")
+        if len(json.dumps(steps))>32000:
+            raise ValueError("Scenario too large")
+        case={"id":test_id,"feature":feature,"kind":"browser","steps":steps}
+        with self.db() as db:
+            db.execute("INSERT INTO generated_tests VALUES(?,?,?)",(project,test_id,json.dumps(case)))
+        return case
+
     def fingerprint(self, p, case):
         return digest({"case":case,"setup":p.get("setup",[]),"service":p.get("service"),
                        "env":p.get("env",{}),"timeout":p.get("timeout",1800)})
@@ -142,7 +170,7 @@ class Ledger:
         for f in p.get("features",[]):
             selected = [c for c in cases if c["feature"]==f["id"]]
             statuses = {c["status"] for c in selected}
-            state = "untested" if not selected else ("verified" if statuses=={"passed"} else
+            state = "untested" if not selected or statuses=={"untested"} else ("verified" if statuses=={"passed"} else
                     "failed" if "failed" in statuses else "incomplete")
             features.append({"id":f["id"],"status":state,"cases":selected})
         return {"project":project,"sha":sha,"features":features,"cases":cases}
@@ -279,7 +307,12 @@ class Ledger:
             home.mkdir()
             # Deliberately do not pass the MCP bearer token or service environment.
             env = {"PATH":os.environ["PATH"],"HOME":str(home),"CI":"true","TMPDIR":tmp,
-                   "LANG":"C.UTF-8","PLAYWRIGHT_BROWSERS_PATH":os.environ.get("PLAYWRIGHT_BROWSERS_PATH","")}
+                   "LANG":"C.UTF-8","CARGO_HOME":str(home/".cargo")}
+            for key in ("PLAYWRIGHT_BROWSERS_PATH","RUSTUP_HOME"):
+                if key in os.environ:
+                    env[key]=os.environ[key]
+            env.update({"GIT_CONFIG_COUNT":"1","GIT_CONFIG_KEY_0":"safe.directory",
+                        "GIT_CONFIG_VALUE_0":str(Path(p["repo"]).resolve())})
             env.update(p.get("env",{}))
             if command(["git","clone","--no-local","--",str(Path(p["repo"]).resolve()),str(root)],
                        tmp,env,evidence/"clone.log",180):

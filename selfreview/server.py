@@ -29,6 +29,11 @@ def create_mcp(ledger):
         return ledger.status(project,ref)
 
     @mcp.tool()
+    def qa_add_browser_test(project:str,test_id:str,feature:str,steps:list[dict]) -> dict:
+        """Register a new append-only browser scenario; requires operator opt-in. No shell or arbitrary JS."""
+        return ledger.add_browser_test(project,test_id,feature,steps)
+
+    @mcp.tool()
     def qa_run_tests(project:str,ref:str|None=None,mode:str="full",case_ids:list[str]|None=None,base:str|None=None) -> dict:
         """Queue a full, selected, or recent test run; recent requires explicit base. Poll qa_run_status."""
         return ledger.enqueue(project,ref,mode,case_ids,base)
