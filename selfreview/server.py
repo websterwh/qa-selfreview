@@ -62,6 +62,16 @@ def create_mcp(ledger):
         return ledger.sync(project)
 
     @mcp.tool()
+    def qa_dispatch_status(project:str) -> list:
+        """List optional Gajae dispatch attempts and associated job IDs."""
+        return ledger.dispatch_status(project)
+
+    @mcp.tool()
+    def qa_reset_dispatch(repair:str) -> dict:
+        """Retry only after checking that no previous Gajae job remains active."""
+        return ledger.reset_dispatch(repair)
+
+    @mcp.tool()
     def qa_repairs(project:str) -> list:
         """List durable repair queue and verification status."""
         return ledger.repairs(project)

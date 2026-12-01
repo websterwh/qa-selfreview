@@ -108,3 +108,13 @@ Use qa_cancel_run to cancel queued jobs or stop a running command at a safe boun
 ## Feature registry and exact commit review
 
 Enable allow_generated_features to let a reviewing agent append feature definitions and explicit acceptance criteria. qa_register_feature creates a new feature; qa_definitions lists all feature/test definitions; qa_commit_status reports affected features, unmatched paths, exact-SHA test counts and run history. Broad feature paths and passing test cases are not proof of unregistered behaviors. The Gajae profile now explicitly lists queued messages, Chat/Code switching, /btw, compaction, file mentions, /tree, OIDC logout and sidebar sizing as acceptance gaps until meaningful tests are registered and pass.
+
+## Optional automatic Gajae repair dispatch using API keys
+
+Create a dedicated revocable API key in Gajae Settings and set QA_GAJAE_API_KEY in the supervisor environment. No OIDC login, session cookie or bearer token is required by this adapter. Configure the project's gajae_dispatch object, for example:
+
+```json
+{"enabled": true, "url": "http://gajae:3001", "project_path": "/workspace/gajae-code-app", "model": "your-provider/your-model"}
+```
+
+Use the actual private URL and project path as seen by Gajae. Configure the QA MCP server in Gajae first. The dispatcher calls POST /api/gjc/jobs with X-API-Key, records the returned job ID, and prevents duplicate dispatch while a repair is unresolved. Failed or uncertain dispatches require inspection before qa_reset_dispatch; never reset while the original Gajae job is active. The agent still needs permission to edit and push its isolated branch. This is opt-in and has not been tested against your live installation. Use a separate API key from QA_TOKEN. Production API keys are never intended for isolated browser regression tests; OIDC behavior itself requires a separate test fixture.

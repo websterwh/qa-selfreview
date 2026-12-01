@@ -93,6 +93,18 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual({f["id"] for f in status["affected_features"]},{"demo","new"})
         self.assertFalse(status["affected_verified"])
         self.assertEqual(status["case_counts"],{"untested":1})
+    def test_dispatch_deduplication(self):
+        from unittest.mock import patch
+        run=self.ledger.enqueue("demo")["run"]
+        self.execute(run)
+        issue=self.ledger.report_issue(run,"check","Example","Run check")
+        self.ledger.queue_repair(issue)
+        self.config["projects"]["demo"]["gajae_dispatch"]={"enabled":True,"url":"http://example","project_path":"/demo"}
+        with patch("selfreview.dispatch.launch_gajae",return_value={"job_id":"job-1","session":"s"}) as launch:
+            self.ledger.dispatch_tick()
+            self.ledger.dispatch_tick()
+            self.assertEqual(launch.call_count,1)
+        self.assertEqual(self.ledger.dispatch_status("demo")[0]["job_id"],"job-1")
     def test_restart(self):
         run=self.ledger.enqueue("demo")["run"]
         with self.ledger.db() as db:

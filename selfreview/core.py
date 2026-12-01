@@ -77,6 +77,7 @@ class Ledger:
                   fingerprint TEXT, status TEXT, evidence TEXT, started TEXT, finished TEXT,
                   PRIMARY KEY(run,case_id));
               CREATE TABLE IF NOT EXISTS nightly(project TEXT PRIMARY KEY, day TEXT, run TEXT);
+              CREATE TABLE IF NOT EXISTS dispatches(repair TEXT PRIMARY KEY, state TEXT, job_id TEXT, session TEXT, error TEXT, created TEXT);
               CREATE TABLE IF NOT EXISTS repairs(id TEXT PRIMARY KEY, issue TEXT UNIQUE, state TEXT, owner TEXT,
                   lease INTEGER, run TEXT, error TEXT, pr_url TEXT, created TEXT);
               CREATE TABLE IF NOT EXISTS schedules(project TEXT PRIMARY KEY, sha TEXT, checked INTEGER, run TEXT, error TEXT);
@@ -86,6 +87,7 @@ class Ledger:
                   feature TEXT, title TEXT, reproduction TEXT, failing_run TEXT,
                   case_id TEXT, fix_sha TEXT, verifying_run TEXT, created TEXT);
             """)
+            db.execute("UPDATE dispatches SET state='unknown',error='Interrupted dispatch; inspect Gajae before retry' WHERE state='sending'")
             db.execute("UPDATE runs SET state='interrupted',finished=?,error='Runner restarted' WHERE state='running'", (now(),))
             db.execute("UPDATE results SET status='interrupted',finished=? WHERE status='running'", (now(),))
 
@@ -453,8 +455,53 @@ class Ledger:
             db.execute("UPDATE repairs SET pr_url=? WHERE id=?",(url,repair))
         return url
 
+    def dispatch_status(self,project):
+        self.project(project)
+        with self.db() as db:
+            return [dict(r) for r in db.execute("""SELECT d.*,q.state AS repair_state,i.title FROM dispatches d
+                JOIN repairs q ON q.id=d.repair JOIN issues i ON i.id=q.issue WHERE i.project=? ORDER BY d.rowid DESC""",(project,))]
+
+    def dispatch_tick(self):
+        from .dispatch import launch_gajae
+        for name,p in self.config["projects"].items():
+            spec=p.get("gajae_dispatch")
+            if not spec or not spec.get("enabled"):
+                continue
+            with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                active=db.execute("""SELECT 1 FROM dispatches d JOIN repairs q ON q.id=d.repair
+                    JOIN issues i ON i.id=q.issue WHERE i.project=? AND q.state IN ('queued','claimed','verifying')
+                    AND d.state IN ('sending','sent','unknown') LIMIT 1""",(name,)).fetchone()
+                if active:
+                    continue
+                row=db.execute("""SELECT q.id FROM repairs q JOIN issues i ON i.id=q.issue
+                    LEFT JOIN dispatches d ON d.repair=q.id WHERE i.project=? AND q.state='queued'
+                    AND d.repair IS NULL ORDER BY q.rowid LIMIT 1""",(name,)).fetchone()
+                if not row:
+                    continue
+                repair=row["id"]
+                db.execute("INSERT INTO dispatches VALUES(?,?,?,?,?,?)",(repair,"sending",None,None,None,now()))
+            try:
+                result=launch_gajae({**spec,"project":name},repair)
+                with self.db() as db:
+                    db.execute("UPDATE dispatches SET state='sent',job_id=?,session=? WHERE repair=?",
+                               (result["job_id"],result["session"],repair))
+            except Exception as exc:
+                with self.db() as db:
+                    db.execute("UPDATE dispatches SET state='unknown',error=? WHERE repair=?",
+                               (type(exc).__name__+": dispatch failed; inspect Gajae before retry",repair))
+
+    def reset_dispatch(self,repair):
+        with self.db() as db:
+            row=db.execute("SELECT state FROM repairs WHERE id=?",(repair,)).fetchone()
+            if not row or row["state"]!="queued":
+                raise ValueError("Only queued repairs can be reset")
+            db.execute("DELETE FROM dispatches WHERE repair=? AND state!='sending'",(repair,))
+        return {"repair":repair,"reset":True}
+
     def schedule_tick(self):
         self.reconcile_repairs()
+        self.dispatch_tick()
         for name, p in self.config["projects"].items():
             interval=int(p.get("schedule_interval_seconds",0))
             if interval<=0 and p.get("nightly_utc_hour") is None:
