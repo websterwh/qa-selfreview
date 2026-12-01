@@ -155,10 +155,110 @@
               "selector": "#root"
             }
           ]
+        },
+        {
+          "id": "mode-switch",
+          "feature": "sessions",
+          "kind": "browser",
+          "steps": [
+            {
+              "action": "goto",
+              "path": "/"
+            },
+            {
+              "action": "click",
+              "selector": "button:text-is(\"Chat\")"
+            },
+            {
+              "action": "visible",
+              "selector": "button:text-is(\"Chat\")[aria-pressed=\"true\"]"
+            },
+            {
+              "action": "click",
+              "selector": "button:text-is(\"Code\")"
+            },
+            {
+              "action": "visible",
+              "selector": "button:text-is(\"Code\")[aria-pressed=\"true\"]"
+            }
+          ]
+        },
+        {
+          "id": "mode-reload",
+          "feature": "sessions",
+          "kind": "browser",
+          "steps": [
+            {
+              "action": "goto",
+              "path": "/"
+            },
+            {
+              "action": "click",
+              "selector": "button:text-is(\"Chat\")"
+            },
+            {
+              "action": "reload"
+            },
+            {
+              "action": "visible",
+              "selector": "button:text-is(\"Chat\")"
+            },
+            {
+              "action": "visible",
+              "selector": "button:text-is(\"Code\")"
+            }
+          ]
+        },
+        {
+          "id": "acp-route",
+          "feature": "providers",
+          "kind": "browser",
+          "steps": [
+            {
+              "action": "goto",
+              "path": "/acp"
+            },
+            {
+              "action": "visible",
+              "selector": "#root"
+            },
+            {
+              "action": "reload"
+            },
+            {
+              "action": "visible",
+              "selector": "#root"
+            }
+          ]
+        },
+        {
+          "id": "mobile-shell",
+          "feature": "layout",
+          "kind": "browser",
+          "viewport": {
+            "width": 390,
+            "height": 844
+          },
+          "steps": [
+            {
+              "action": "goto",
+              "path": "/"
+            },
+            {
+              "action": "visible",
+              "selector": "#root"
+            }
+          ]
         }
       ],
       "remote": "https://github.com/websterwh/gajae-code-app.git",
-      "auto_queue_repairs": true
+      "auto_queue_repairs": true,
+      "mock_provider": {
+        "port": 8791,
+        "home_files": {
+          ".gjc/agent/models.yml": "providers:\n  qa-mock:\n    baseUrl: http://127.0.0.1:8791/v1\n    api: openai-completions\n    apiKey: qa-test-only\n    models:\n      - id: qa-mock\n        name: QA Mock\n        reasoning: false\n        input: [text]\n        cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}\n        contextWindow: 32768\n        maxTokens: 4096\n"
+        }
+      }
     }
   }
 }

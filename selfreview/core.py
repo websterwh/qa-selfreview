@@ -171,7 +171,7 @@ class Ledger:
 
     def fingerprint(self, p, case):
         return digest({"case":case,"setup":p.get("setup",[]),"service":p.get("service"),
-                       "env":p.get("env",{}),"timeout":p.get("timeout",1800)})
+                       "env":p.get("env",{}),"mock_provider":p.get("mock_provider"),"timeout":p.get("timeout",1800)})
 
     def status(self, project, ref=None):
         p = self.project(project)
@@ -497,6 +497,8 @@ class Ledger:
             for n,argv in enumerate(p.get("setup",[])):
                 if command(argv,root,env,evidence/f"setup-{n}.log",timeout):
                     raise RuntimeError(f"Setup {n} failed; inspect setup-{n}.log")
+            from .mock_provider import start_mock
+            mock=start_mock(p,home)
             service = None
             service_log = None
             failed = False
@@ -535,6 +537,9 @@ class Ledger:
                     stop_process(service)
                 if service_log is not None:
                     service_log.close()
+                if mock:
+                    mock.shutdown()
+                    mock.server_close()
         with self.db() as db:
             db.execute("UPDATE runs SET state=?,finished=? WHERE id=?",("failed" if failed else "passed",now(),run))
         if p.get("auto_queue_repairs"):

@@ -12,7 +12,44 @@ from .core import Ledger
 
 def create_mcp(ledger):
     from mcp.server.fastmcp import FastMCP
+    from .explore import Explorer
+    explorer=Explorer(ledger)
     mcp=FastMCP("QA SelfReview",host="0.0.0.0",stateless_http=True,json_response=True)
+
+    @mcp.tool()
+    def qa_explore_start(project:str,ref:str|None=None) -> dict:
+        """Start isolated interactive Chromium exploration. Poll status until ready."""
+        return explorer.start(project,ref)
+
+    @mcp.tool()
+    def qa_explore_status(session:str) -> dict:
+        """Check exploration startup, ready, closed or error status."""
+        return explorer.status(session)
+
+    @mcp.tool()
+    def qa_explore_step(session:str,step:dict) -> dict:
+        """Execute one browser step and return accessibility snapshot. Actions: snapshot, screenshot, goto, reload, click, fill, press, visible, hidden, text, count."""
+        return explorer.action(session,step)
+
+    @mcp.tool()
+    def qa_explore_screenshot(session:str):
+        """Capture and return current exploratory screenshot as MCP image."""
+        from mcp.server.fastmcp.utilities.types import Image
+        result=explorer.action(session,{"action":"screenshot"})
+        if not result.get("ok"):
+            raise ValueError(result.get("error","Screenshot failed"))
+        path=ledger.data/"exploration"/session/"latest.png"
+        return Image(path=str(path))
+
+    @mcp.tool()
+    def qa_explore_save(session:str,test_id:str,feature:str) -> dict:
+        """Promote recorded actions and assertions to append-only regression test."""
+        return explorer.save(session,test_id,feature)
+
+    @mcp.tool()
+    def qa_explore_close(session:str) -> dict:
+        """Stop browser and isolated application, releasing runner."""
+        return explorer.close(session)
 
     @mcp.tool()
     def qa_projects() -> list[str]:
