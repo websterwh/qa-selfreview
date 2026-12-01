@@ -1,0 +1,114 @@
+"""MCP stdio or authenticated Streamable HTTP; one supervisor per data directory."""
+import argparse
+import fcntl
+import hmac
+import json
+import os
+import threading
+from pathlib import Path
+
+from .core import Ledger
+
+def create_mcp(ledger):
+    from mcp.server.fastmcp import FastMCP
+    mcp=FastMCP("QA SelfReview",stateless_http=True,json_response=True)
+
+    @mcp.tool()
+    def qa_projects() -> list[str]:
+        """List configured repositories."""
+        return list(ledger.config["projects"])
+
+    @mcp.tool()
+    def qa_scan_commits(project:str,ref:str|None=None,limit:int=50) -> list:
+        """Scan first-parent commit history; identify mapped and unmapped changes."""
+        return ledger.scan(project,ref,limit)
+
+    @mcp.tool()
+    def qa_coverage(project:str,ref:str|None=None) -> dict:
+        """Actual recorded coverage at the exact commit and current test fingerprints."""
+        return ledger.status(project,ref)
+
+    @mcp.tool()
+    def qa_run_tests(project:str,ref:str|None=None,mode:str="full",case_ids:list[str]|None=None,base:str|None=None) -> dict:
+        """Queue a full, selected, or recent test run; recent requires explicit base. Poll qa_run_status."""
+        return ledger.enqueue(project,ref,mode,case_ids,base)
+
+    @mcp.tool()
+    def qa_run_status(run:str) -> dict:
+        """Poll durable status and test evidence filenames."""
+        return ledger.run_status(run)
+
+    @mcp.tool()
+    def qa_history(project:str,limit:int=30) -> list:
+        """List previous runs including interrupted runs."""
+        return ledger.history(project,limit)
+
+    @mcp.tool()
+    def qa_evidence(run:str,filename:str) -> str:
+        """Read up to 64 KiB from the end of a text evidence artifact."""
+        return ledger.evidence(run,filename)
+
+    @mcp.tool()
+    def qa_report_issue(run:str,case_id:str,title:str,reproduction:str) -> str:
+        """Record an issue backed by an actual failed test."""
+        return ledger.report_issue(run,case_id,title,reproduction)
+
+    @mcp.tool()
+    def qa_link_fix(issue:str,ref:str) -> str:
+        """Link an existing descendant fix commit; does not assert verification."""
+        return ledger.link_fix(issue,ref)
+
+    @mcp.tool()
+    def qa_verify_fix(issue:str,run:str) -> dict:
+        """Require same test fingerprint to pass at exact fix SHA in a passing run."""
+        return ledger.verify_fix(issue,run)
+
+    @mcp.tool()
+    def qa_issues(project:str) -> list:
+        """List open, fixed but unverified, and verified issues."""
+        return ledger.issues(project)
+
+    return mcp
+
+class Bearer:
+    def __init__(self,app,token):
+        self.app=app
+        self.expected=("Bearer "+token).encode()
+    async def __call__(self,scope,receive,send):
+        if scope["type"]=="http":
+            headers=dict(scope["headers"])
+            if not hmac.compare_digest(headers.get(b"authorization",b""),self.expected):
+                await send({"type":"http.response.start","status":401,"headers":[(b"content-type",b"text/plain"),(b"www-authenticate",b"Bearer")]})
+                await send({"type":"http.response.body","body":b"Unauthorized"})
+                return
+        await self.app(scope,receive,send)
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--config",default=os.getenv("QA_CONFIG","config.json"))
+    parser.add_argument("--data",default=os.getenv("QA_DATA","data"))
+    parser.add_argument("--transport",choices=["stdio","http"],default="stdio")
+    parser.add_argument("--host",default="127.0.0.1")
+    parser.add_argument("--port",type=int,default=8765)
+    args=parser.parse_args()
+    token=os.getenv("QA_TOKEN","")
+    if args.transport=="http" and len(token)<32:
+        parser.error("HTTP requires QA_TOKEN of at least 32 characters")
+    data=Path(args.data).resolve()
+    data.mkdir(parents=True,exist_ok=True)
+    lock=(data/"supervisor.lock").open("w")
+    try:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:
+        parser.error("Another supervisor owns this data directory")
+    ledger=Ledger(json.loads(Path(args.config).read_text()),data)
+    mcp=create_mcp(ledger)
+    threading.Thread(target=ledger.worker,daemon=True).start()
+    if args.transport=="stdio":
+        mcp.run()
+    else:
+        import uvicorn
+        uvicorn.run(Bearer(mcp.streamable_http_app(),token),host=args.host,port=args.port)
+
+if __name__=="__main__":
+    main()

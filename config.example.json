@@ -1,0 +1,82 @@
+{
+  "projects": {
+    "gajae": {
+      "repo": "/repos/gajae-code-app",
+      "ref": "HEAD",
+      "timeout": 3600,
+      "setup": [
+        [
+          "npm",
+          "ci"
+        ]
+      ],
+      "features": [
+        {
+          "id": "build",
+          "paths": [
+            "package*.json",
+            "scripts/*",
+            "native/*"
+          ]
+        },
+        {
+          "id": "sessions",
+          "paths": [
+            "src/*",
+            "server/*",
+            "shared/*"
+          ]
+        },
+        {
+          "id": "browser",
+          "paths": [
+            "server/gjc-browser*",
+            "src/*"
+          ]
+        }
+      ],
+      "tests": [
+        {
+          "id": "typecheck",
+          "feature": "build",
+          "kind": "command",
+          "argv": [
+            "npm",
+            "run",
+            "typecheck"
+          ],
+          "always": true
+        },
+        {
+          "id": "unit",
+          "feature": "sessions",
+          "kind": "command",
+          "argv": [
+            "npm",
+            "test"
+          ]
+        },
+        {
+          "id": "wire-e2e",
+          "feature": "sessions",
+          "kind": "command",
+          "argv": [
+            "npm",
+            "run",
+            "test:e2e:gjc"
+          ]
+        },
+        {
+          "id": "build",
+          "feature": "build",
+          "kind": "command",
+          "argv": [
+            "npm",
+            "run",
+            "build"
+          ]
+        }
+      ]
+    }
+  }
+}

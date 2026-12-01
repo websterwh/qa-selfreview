@@ -1,3 +1,78 @@
 # QA SelfReview
 
-Standalone MCP-driven QA and regression ledger for AI coding agents. Initial implementation in progress.
+Standalone, repository-agnostic QA supervisor for Gajae and other MCP clients. **Initial MVP**, not a complete autonomous QA platform.
+
+## What works by design
+- Scan first-parent Git commits and map changed paths to configured features.
+- Queue full, selected or changed-feature runs; persist jobs/results in SQLite.
+- Run configured commands against a disposable clone checked out to the exact SHA.
+- Launch a configured loopback test service and execute real Chromium Playwright scenarios with screenshots, console/network diagnostics and traces.
+- Track failing tests, descendant fix commits and same-test verification.
+- Expose coverage, history and evidence via MCP. No tool permits an agent to set a test result manually.
+
+## Start locally (Linux)
+Clone the source project separately and keep it updated (the supervisor does not fetch automatically). Install its required build tools. Then:
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e .
+python -m playwright install --with-deps chromium
+cp config.example.json config.json
+# Edit repo path, setup and tests for your machine.
+export QA_TOKEN="$(openssl rand -hex 32)"
+qa-selfreview --transport http
+```
+
+MCP endpoint: `http://127.0.0.1:8765/mcp`. Set the client to **Streamable HTTP** with header `Authorization: Bearer <QA_TOKEN>`. If Gajae runs in Docker, use the supervisor's private network hostname instead of loopback. Do not expose the endpoint to the public Internet; use TLS if crossing machines. Alternatively configure an MCP stdio server with executable `qa-selfreview` and args `--config /absolute/config.json --data /absolute/data`. Use only one supervisor per ledger. HTTP mode continues queued work between agent sessions; stdio ends with the client.
+
+## Docker
+Copy config.example.json to config.json. Set QA_REPOS to the host directory containing your source checkout(s) and QA_TOKEN to a random 32+ character secret, then run `docker compose up -d --build`. The default port is published only to loopback. Put Gajae and the supervisor on a shared private Docker network for container-to-container access. The volume persists the ledger and evidence. The generic Docker image contains Python, Chromium, Git and Node 22. Gajae's Rust/Bun/native toolchain may require a derived image or a local installation; its example configuration is not a validated full Gajae deployment.
+
+## Browser scenario example
+
+Add a service object and browser test to a project after configuring an isolated app's own paths and environment:
+```json
+{
+  "service": {
+    "argv": ["npm", "run", "preview", "--", "--host", "127.0.0.1", "--port", "4173"],
+    "url": "http://127.0.0.1:4173/",
+    "ready_timeout": 120
+  },
+  "tests": [
+    {
+      "id": "home",
+      "feature": "ui",
+      "kind": "browser",
+      "steps": [
+        {"action": "goto", "path": "/"},
+        {"action": "visible", "selector": "main"}
+      ]
+    }
+  ]
+}
+```
+This is a generic frontend example, not a Gajae server configuration. For Gajae, start a dedicated isolated server with its own database, workspace, auth and browser profile. Never point mutating tests at the production instance. Supported steps: goto, reload, click, fill, press, visible, hidden, text, count. Each scenario must include an assertion. Browser traffic is restricted to the configured loopback origin by default; external OIDC/provider testing is not implemented. Use test accounts and fake data: logs and traces can contain sensitive information.
+
+## Agent workflow
+1. Call qa_projects and qa_scan_commits; inspect unmapped files and coverage.
+2. Call qa_run_tests (full, selected, or recent with a base ref) and poll qa_run_status.
+3. Inspect qa_evidence; record failures using qa_report_issue.
+4. Use the coding agent in a separate worktree to reproduce/fix, add regression tests and commit changes; update the supervisor's trusted configuration if necessary.
+5. Call qa_link_fix, run tests at the fix SHA, then qa_verify_fix. Verification requires a passing run and identical failing test definition. It does not mean every possible behavior was tested.
+6. Query qa_issues, qa_history and qa_coverage. Coverage is SHA-specific; new commits default to untested.
+
+The supervisor intentionally does not edit or merge production code, accept arbitrary shell strings, fetch private credentials, or allow an agent to rewrite the ledger. Tests/config/source repositories must still be trusted: their executable code runs as the supervisor OS user inside the deployment boundary. Use a dedicated non-root container or VM, no Docker socket, no production secrets or writable source mounts, and network/resource restrictions appropriate to your threat model. This is not a sandbox for hostile commits.
+
+## Remaining work
+- Gajae-specific isolated launcher, deterministic mock provider, and comprehensive real browser regression scenarios.
+- Interactive exploratory browser tools (or external Playwright MCP); generated test registration with review.
+- Web dashboard, scheduled commit fetch/reviews, PR creation, automatic repair orchestration and notification.
+- Artifact retention, cancellation, stronger per-run isolation and resource limits, real OIDC/provider tests.
+- End-to-end validation against an actual deployed Gajae.
+
+## Development
+```sh
+python -m unittest discover -s tests -v
+python -m unittest discover -s tests -p browser_smoke.py -v
+```

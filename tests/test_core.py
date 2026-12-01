@@ -1,0 +1,59 @@
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from selfreview.core import Ledger
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)/"repo"
+        self.root.mkdir()
+        self.git("init","-q")
+        self.git("config","user.email","qa@example.test")
+        self.git("config","user.name","QA")
+        self.commit("bad")
+        self.config={"projects":{"demo":{"repo":str(self.root),"features":[{"id":"demo","paths":["*"]}],
+                     "tests":[{"id":"check","feature":"demo","kind":"command","argv":["python3","check.py"]}]}}}
+        self.ledger=Ledger(self.config,Path(self.tmp.name)/"data")
+    def git(self,*args):
+        return subprocess.check_output(["git","-C",str(self.root),*args],text=True).strip()
+    def commit(self,kind):
+        (self.root/"check.py").write_text("raise SystemExit("+("1" if kind=="bad" else "0")+")")
+        self.git("add",".")
+        self.git("commit","-qm",kind)
+    def execute(self,run):
+        with self.ledger.db() as db:
+            r=db.execute("SELECT * FROM runs WHERE id=?",(run,)).fetchone()
+            db.execute("UPDATE runs SET state='running' WHERE id=?",(run,))
+        self.ledger.execute(r)
+        return self.ledger.run_status(run)
+    def test_failure_fix_and_freshness(self):
+        self.assertEqual(self.ledger.status("demo")["features"][0]["status"],"untested")
+        run=self.ledger.enqueue("demo")["run"]
+        self.assertEqual(self.execute(run)["state"],"failed")
+        issue=self.ledger.report_issue(run,"check","Example","Run check")
+        self.commit("good")
+        self.assertEqual(self.ledger.status("demo")["features"][0]["status"],"untested")
+        self.ledger.link_fix(issue,"HEAD")
+        new=self.ledger.enqueue("demo")["run"]
+        self.assertEqual(self.execute(new)["state"],"passed")
+        self.assertTrue(self.ledger.verify_fix(issue,new)["verified"])
+        self.assertEqual(self.ledger.status("demo")["features"][0]["status"],"verified")
+        self.config["projects"]["demo"]["tests"][0]["argv"]=["true"]
+        self.assertEqual(self.ledger.status("demo")["features"][0]["status"],"untested")
+    def test_scan_and_selection(self):
+        self.assertEqual(self.ledger.scan("demo")[0]["features"],["demo"])
+        with self.assertRaises(ValueError):
+            self.ledger.enqueue("demo",mode="selected",case_ids=["missing"])
+    def test_restart(self):
+        run=self.ledger.enqueue("demo")["run"]
+        with self.ledger.db() as db:
+            db.execute("UPDATE runs SET state='running' WHERE id=?",(run,))
+        fresh=Ledger(self.config,self.ledger.data)
+        self.assertEqual(fresh.run_status(run)["state"],"interrupted")
+
+if __name__=="__main__":
+    unittest.main()
