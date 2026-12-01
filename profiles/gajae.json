@@ -171,7 +171,7 @@
             },
             {
               "action": "visible",
-              "selector": "button:text-is(\"Chat\")[aria-pressed=\"true\"]"
+              "selector": "button[aria-pressed=\"true\"]:text-is(\"Chat\")"
             },
             {
               "action": "click",
@@ -179,7 +179,7 @@
             },
             {
               "action": "visible",
-              "selector": "button:text-is(\"Code\")[aria-pressed=\"true\"]"
+              "selector": "button[aria-pressed=\"true\"]:text-is(\"Code\")"
             }
           ]
         },

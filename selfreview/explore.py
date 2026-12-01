@@ -29,7 +29,7 @@ class Explorer:
                 raise ValueError("An exploration is already active")
             ident=uuid.uuid4().hex
             s={"id":ident,"project":project,"sha":sha,"state":"starting","error":None,
-               "queue":queue.Queue(maxsize=8),"steps":[]}
+               "queue":queue.Queue(maxsize=8),"steps":[{"action":"goto","path":"/"}]}
             self.sessions[ident]=s
             # Bound in-memory history.
             for key in list(self.sessions)[:-20]:

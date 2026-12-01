@@ -1,0 +1,33 @@
+name: Gajae real browser integration
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'profiles/gajae.json'
+      - '.github/workflows/gajae-integration.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -t qa-selfreview .
+      - name: Run against real isolated Gajae checkout
+        run: |
+          mkdir -p qa-integration
+          chmod 777 qa-integration
+          docker run --rm --shm-size=1g --entrypoint python \
+            -v "$PWD/profiles/gajae.json:/profile.json:ro" \
+            -v "$PWD/qa-integration:/integration" qa-selfreview \
+            -m selfreview.integration --config /profile.json --data /integration --project gajae \
+            --cases browser-render browser-reload mode-switch mode-reload acp-route mobile-shell
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gajae-browser-evidence
+          path: qa-integration/evidence/
+          retention-days: 7

@@ -542,7 +542,9 @@ class Ledger:
                     mock.server_close()
         with self.db() as db:
             db.execute("UPDATE runs SET state=?,finished=? WHERE id=?",("failed" if failed else "passed",now(),run))
-        if p.get("auto_queue_repairs"):
+        with self.db() as db:
+            is_repair_run=db.execute("SELECT 1 FROM repairs WHERE run=?",(run,)).fetchone() is not None
+        if p.get("auto_queue_repairs") and not is_repair_run:
             for result in self.run_status(run)["results"]:
                 if result["status"]=="failed":
                     issue=self.report_issue(run,result["case_id"],"Failed: "+result["case_id"],

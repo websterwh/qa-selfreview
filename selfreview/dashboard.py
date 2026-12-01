@@ -24,6 +24,7 @@ def render(ledger,name):
     except Exception as exc:
         parts.append("<p>Coverage unavailable: "+esc(exc)+"</p>")
     parts.append("<section><h2>Issues and fixes</h2>"+table(["Issue","Feature","State","Fix SHA"],[(x["title"],x["feature"],x["status"],x["fix_sha"]) for x in ledger.issues(name)])+"</section>")
+    parts.append("<section><h2>Repair queue</h2>"+table(["Issue","State","Agent","Verification run","PR"],[(x["title"],x["state"],x["owner"],x["run"],x["pr_url"]) for x in ledger.repairs(name)])+"</section>")
     parts.append("<section><h2>Commit ledger</h2>"+table(["SHA","Subject","Features","Files"],[(x["sha"][:12],x["subject"],", ".join(x["features"]) or "Unmapped",len(x["files"])) for x in ledger.commit_history(name)])+"</section>")
     parts.append("<section><h2>Runs and evidence</h2>")
     for r in ledger.history(name):

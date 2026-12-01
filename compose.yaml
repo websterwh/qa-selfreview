@@ -5,12 +5,13 @@ services:
     restart: unless-stopped
     shm_size: 1gb
     environment:
+      QA_GITHUB_TOKEN: ${QA_GITHUB_TOKEN:-}
       QA_TOKEN: ${QA_TOKEN:?Set QA_TOKEN}
     ports:
       - "127.0.0.1:8765:8765"
     volumes:
       - qa-data:/data
       - ./config.json:/config/config.json:ro
-      - ${QA_REPOS:?Set QA_REPOS}:/repos:ro
+      - ${QA_REPOS:-./repos}:/repos:ro
 volumes:
   qa-data:
