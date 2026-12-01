@@ -118,3 +118,7 @@ Create a dedicated revocable API key in Gajae Settings and set QA_GAJAE_API_KEY 
 ```
 
 Use the actual private URL and project path as seen by Gajae. Configure the QA MCP server in Gajae first. The dispatcher calls POST /api/gjc/jobs with X-API-Key, records the returned job ID, and prevents duplicate dispatch while a repair is unresolved. Failed or uncertain dispatches require inspection before qa_reset_dispatch; never reset while the original Gajae job is active. The agent still needs permission to edit and push its isolated branch. This is opt-in and has not been tested against your live installation. Use a separate API key from QA_TOKEN. Production API keys are never intended for isolated browser regression tests; OIDC behavior itself requires a separate test fixture.
+
+## Gajae browser startup
+
+The Gajae profile builds the actual frontend and serves its compiled assets using the isolated Gajae backend on IPv4 loopback port 3101. This avoids Vite HMR and localhost IPv4/IPv6 ambiguity. The upstream isolated-environment helper keeps the database, workspaces, browser cache and mock model config under disposable HOME. Startup failures block all dependent browser tests instead of generating bogus repair jobs.

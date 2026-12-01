@@ -652,6 +652,7 @@ class Ledger:
             mock=start_mock(p,home)
             service = None
             service_log = None
+            service_error = None
             failed = False
             try:
                 for c in plan["tests"]:
@@ -668,19 +669,32 @@ class Ledger:
                             ok=code==0
                         elif c["kind"]=="browser":
                             s=p["service"]
+                            if service_error:
+                                raise RuntimeError(service_error)
                             if service is None:
-                                ensure_port_free(s["url"])
-                                service_log=open(evidence/"service.log","wb")
-                                service=subprocess.Popen(s["argv"],cwd=root,env=env,stdout=service_log,stderr=subprocess.STDOUT,start_new_session=True)
-                                wait_ready(s["url"],service,int(s.get("ready_timeout",120)))
+                                try:
+                                    ensure_port_free(s["url"])
+                                    service_log=open(evidence/"service.log","wb")
+                                    service=subprocess.Popen(s["argv"],cwd=root,env=env,stdout=service_log,stderr=subprocess.STDOUT,start_new_session=True)
+                                    wait_ready(s["url"],service,int(s.get("ready_timeout",120)))
+                                except Exception as exc:
+                                    service_error="Test service startup failed: "+str(exc)
+                                    if service is not None:
+                                        stop_process(service)
+                                    raise RuntimeError(service_error) from exc
                             if service.poll() is not None:
-                                raise RuntimeError("Test service exited")
+                                service_error="Test service exited"
+                                raise RuntimeError(service_error)
                             ok,result=browser_test(s["url"],c,evidence)
+                            if service.poll() is not None or "net::ERR_CONNECTION_REFUSED" in (result.get("error") or ""):
+                                service_error="Test service became unavailable"
+                                result["infrastructure_error"]=True
+                                ok=False
                         else:
                             raise ValueError("Unknown test kind")
                     except Exception as exc:
                         ok=False
-                        result={"error":str(exc),"infrastructure_error":True}
+                        result={"error":str(exc),"infrastructure_error":True,"files":["service.log"] if (evidence/"service.log").exists() else []}
                     failed |= not ok
                     with self.db() as db:
                         db.execute("UPDATE results SET status=?,evidence=?,finished=? WHERE run=? AND case_id=?",

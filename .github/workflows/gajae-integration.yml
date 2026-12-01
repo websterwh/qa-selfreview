@@ -5,6 +5,9 @@ on:
     paths:
       - 'profiles/gajae.json'
       - 'Dockerfile'
+      - 'selfreview/gajae.py'
+      - 'selfreview/browser.py'
+      - 'selfreview/core.py'
       - '.github/workflows/gajae-integration.yml'
 permissions:
   contents: read

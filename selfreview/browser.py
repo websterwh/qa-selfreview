@@ -3,7 +3,11 @@ import json
 import time
 import socket
 from urllib.parse import urljoin, urlsplit
-from urllib.request import urlopen
+from urllib.request import build_opener, HTTPRedirectHandler
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
 
 def origin(url):
     u=urlsplit(url)
@@ -22,13 +26,14 @@ def ensure_port_free(url):
 def wait_ready(url, proc, timeout):
     if origin(url)[1] not in ("localhost","127.0.0.1","::1"):
         raise ValueError("Test service must be on loopback")
+    opener=build_opener(NoRedirect())
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
         if proc.poll() is not None:
             raise RuntimeError("Test service exited before ready")
         try:
-            with urlopen(url,timeout=2) as response:
-                if response.status<400:
+            with opener.open(url,timeout=2) as response:
+                if 200<=response.status<300:
                     return
         except OSError:
             pass

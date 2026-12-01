@@ -17,16 +17,21 @@
         [
           "node",
           "scripts/fetch-bun.mjs"
+        ],
+        [
+          "npm",
+          "run",
+          "build:client"
         ]
       ],
       "service": {
         "argv": [
-          "npm",
-          "run",
-          "dev:isolated"
+          "python3",
+          "-m",
+          "selfreview.gajae"
         ],
-        "url": "http://127.0.0.1:5174/",
-        "ready_timeout": 900
+        "url": "http://127.0.0.1:3101/",
+        "ready_timeout": 240
       },
       "features": [
         {
@@ -235,9 +240,10 @@
             },
             {
               "action": "visible",
-              "selector": "#root"
+              "selector": "button:text-is(\"Chat\")"
             }
-          ]
+          ],
+          "step_timeout_ms": 20000
         },
         {
           "id": "browser-reload",
@@ -253,9 +259,10 @@
             },
             {
               "action": "visible",
-              "selector": "#root"
+              "selector": "button:text-is(\"Chat\")"
             }
-          ]
+          ],
+          "step_timeout_ms": 20000
         },
         {
           "id": "mode-switch",
@@ -282,7 +289,8 @@
               "action": "visible",
               "selector": "button[aria-pressed=\"true\"]:text-is(\"Code\")"
             }
-          ]
+          ],
+          "step_timeout_ms": 20000
         },
         {
           "id": "mode-reload",
@@ -308,7 +316,8 @@
               "action": "visible",
               "selector": "button:text-is(\"Code\")"
             }
-          ]
+          ],
+          "step_timeout_ms": 20000
         },
         {
           "id": "acp-route",
@@ -330,7 +339,8 @@
               "action": "visible",
               "selector": "#root"
             }
-          ]
+          ],
+          "step_timeout_ms": 20000
         },
         {
           "id": "mobile-shell",
@@ -349,7 +359,8 @@
               "action": "visible",
               "selector": "#root"
             }
-          ]
+          ],
+          "step_timeout_ms": 20000
         }
       ],
       "remote": "https://github.com/websterwh/gajae-code-app.git",

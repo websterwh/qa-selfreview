@@ -105,6 +105,15 @@ class LedgerTests(unittest.TestCase):
             self.ledger.dispatch_tick()
             self.assertEqual(launch.call_count,1)
         self.assertEqual(self.ledger.dispatch_status("demo")[0]["job_id"],"job-1")
+    def test_startup_failure_blocks_all_browser_cases(self):
+        p=self.config["projects"]["demo"]
+        p["service"]={"argv":["python3","-c","raise SystemExit(1)"],"url":"http://127.0.0.1:18764/","ready_timeout":2}
+        p["tests"]=[{"id":x,"feature":"demo","kind":"browser","steps":[{"action":"visible","selector":"body"}]} for x in ("a","b")]
+        p["auto_queue_repairs"]=True
+        run=self.ledger.enqueue("demo")["run"]
+        result=self.execute(run)
+        self.assertEqual([x["status"] for x in result["results"]],["blocked","blocked"])
+        self.assertEqual(self.ledger.repairs("demo"),[])
     def test_restart(self):
         run=self.ledger.enqueue("demo")["run"]
         with self.ledger.db() as db:
