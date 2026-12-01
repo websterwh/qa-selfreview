@@ -2,7 +2,7 @@
   "projects": {
     "gajae": {
       "repo": "/repos/gajae-code-app",
-      "ref": "HEAD",
+      "ref": "refs/heads/main",
       "timeout": 3600,
       "allow_generated_browser_tests": true,
       "setup": [
@@ -156,7 +156,9 @@
             }
           ]
         }
-      ]
+      ],
+      "remote": "https://github.com/websterwh/gajae-code-app.git",
+      "auto_queue_repairs": true
     }
   }
 }

@@ -59,6 +59,19 @@ class LedgerTests(unittest.TestCase):
         self.assertIn("ui",[c["id"] for c in self.ledger.status("demo")["cases"]])
         with self.assertRaises(ValueError):
             self.ledger.add_browser_test("demo","ui","demo",steps)
+    def test_repair_queue(self):
+        run=self.ledger.enqueue("demo")["run"]
+        self.execute(run)
+        issue=self.ledger.report_issue(run,"check","Example","Run check")
+        task=self.ledger.queue_repair(issue)
+        claim=self.ledger.claim_repair("demo","agent-one")
+        self.assertEqual(task["id"],claim["id"])
+        self.assertIsNone(self.ledger.claim_repair("demo","agent-two"))
+        self.commit("good")
+        submitted=self.ledger.submit_repair(task["id"],"agent-one","HEAD")
+        self.execute(submitted["run"])
+        self.ledger.reconcile_repairs()
+        self.assertEqual(self.ledger.repairs("demo")[0]["state"],"verified")
     def test_scheduler(self):
         p=self.config["projects"]["demo"]
         p["schedule_interval_seconds"]=60

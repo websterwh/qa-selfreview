@@ -53,6 +53,8 @@ class Ledger:
         self.data.mkdir(parents=True, exist_ok=True)
         self.path = self.data / "ledger.sqlite3"
         self.wake = threading.Event()
+        self.run_lock = threading.Lock()
+        self.repo_lock = threading.RLock()
         with self.db() as db:
             db.executescript("""
               CREATE TABLE IF NOT EXISTS commits(project TEXT, sha TEXT, subject TEXT,
@@ -62,6 +64,9 @@ class Ledger:
               CREATE TABLE IF NOT EXISTS results(run TEXT, case_id TEXT, feature TEXT,
                   fingerprint TEXT, status TEXT, evidence TEXT, started TEXT, finished TEXT,
                   PRIMARY KEY(run,case_id));
+              CREATE TABLE IF NOT EXISTS nightly(project TEXT PRIMARY KEY, day TEXT, run TEXT);
+              CREATE TABLE IF NOT EXISTS repairs(id TEXT PRIMARY KEY, issue TEXT UNIQUE, state TEXT, owner TEXT,
+                  lease INTEGER, run TEXT, error TEXT, pr_url TEXT, created TEXT);
               CREATE TABLE IF NOT EXISTS schedules(project TEXT PRIMARY KEY, sha TEXT, checked INTEGER, run TEXT, error TEXT);
               CREATE TABLE IF NOT EXISTS generated_tests(project TEXT, id TEXT, definition TEXT, PRIMARY KEY(project,id));
               CREATE TABLE IF NOT EXISTS issues(id TEXT PRIMARY KEY, project TEXT,
@@ -90,12 +95,25 @@ class Ledger:
                 with self.db() as db:
                     extra = [json.loads(r["definition"]) for r in db.execute("SELECT definition FROM generated_tests WHERE project=? ORDER BY id",(name,))]
                 p["tests"] = p.get("tests",[]) + extra
+            if p.get("remote"):
+                from .remote import mirror_path
+                p["repo"] = str(mirror_path(self.data,name))
             return p
         except KeyError:
             raise ValueError("Unknown configured project") from None
 
+    def sync(self, project):
+        from .remote import sync_mirror
+        p = self.project(project)
+        if not p.get("remote"):
+            raise ValueError("No managed remote configured; update the local checkout externally")
+        with self.repo_lock:
+            return sync_mirror(Path(p["repo"]),p["remote"])
+
     def resolve(self, project, ref=None):
         p = self.project(project)
+        if p.get("remote") and not Path(p["repo"]).exists():
+            self.sync(project)
         ref = ref or p.get("ref", "HEAD")
         if not isinstance(ref, str) or ref.startswith("-"):
             raise ValueError("Invalid ref")
@@ -231,6 +249,9 @@ class Ledger:
             raise ValueError("A failed test result is required")
         issue = uuid.uuid4().hex
         with self.db() as db:
+            existing=db.execute("SELECT id FROM issues WHERE project=? AND failing_run=? AND case_id=?",(r["project"],run,case_id)).fetchone()
+            if existing:
+                return existing["id"]
             db.execute("INSERT INTO issues VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (issue,r["project"],case["feature"],title,reproduction,run,case_id,None,None,now()))
         return issue
@@ -278,22 +299,129 @@ class Ledger:
             f.seek(max(0,path.stat().st_size-65536))
             return f.read().decode("utf-8",errors="replace")
 
+    def repairs(self, project):
+        self.project(project)
+        with self.db() as db:
+            return [dict(r) for r in db.execute("""SELECT q.*, i.project,i.title,i.feature,i.case_id,i.reproduction,
+                i.failing_run,i.fix_sha,i.verifying_run FROM repairs q JOIN issues i ON i.id=q.issue
+                WHERE i.project=? ORDER BY q.rowid DESC""",(project,))]
+
+    def queue_repair(self, issue):
+        with self.db() as db:
+            i=db.execute("SELECT id FROM issues WHERE id=?",(issue,)).fetchone()
+            if not i:
+                raise ValueError("Unknown issue")
+            db.execute("INSERT OR IGNORE INTO repairs VALUES(?,?,?,?,?,?,?,?,?)",
+                       (uuid.uuid4().hex,issue,"queued",None,None,None,None,None,now()))
+            return dict(db.execute("SELECT * FROM repairs WHERE issue=?",(issue,)).fetchone())
+
+    def claim_repair(self, project, owner):
+        self.project(project)
+        if not owner or len(owner)>120:
+            raise ValueError("Provide an agent identifier")
+        current=int(time.time())
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("""SELECT q.id FROM repairs q JOIN issues i ON i.id=q.issue WHERE i.project=?
+                AND (q.state='queued' OR (q.state='claimed' AND q.lease<?)) ORDER BY q.rowid LIMIT 1""",
+                (project,current)).fetchone()
+            if not row:
+                return None
+            db.execute("UPDATE repairs SET state='claimed',owner=?,lease=?,error=NULL WHERE id=?",(owner,current+3600,row["id"]))
+            return dict(db.execute("""SELECT q.*,i.title,i.reproduction,i.failing_run,i.case_id,i.project,
+                r.sha AS failing_sha FROM repairs q JOIN issues i ON i.id=q.issue JOIN runs r ON r.id=i.failing_run
+                WHERE q.id=?""",(row["id"],)).fetchone())
+
+    def submit_repair(self, repair, owner, ref):
+        with self.db() as db:
+            row=db.execute("SELECT q.*,i.project FROM repairs q JOIN issues i ON i.id=q.issue WHERE q.id=?",(repair,)).fetchone()
+        if not row or row["state"]!="claimed" or row["owner"]!=owner or row["lease"]<int(time.time()):
+            raise ValueError("An active claim is required")
+        if self.project(row["project"]).get("remote"):
+            self.sync(row["project"])
+        sha=self.link_fix(row["issue"],ref)
+        run=self.enqueue(row["project"],sha,"full")["run"]
+        with self.db() as db:
+            db.execute("UPDATE repairs SET state='verifying',run=?,lease=NULL WHERE id=?",(run,repair))
+        return {"repair":repair,"run":run,"sha":sha}
+
+    def release_repair(self, repair, owner, reason):
+        with self.db() as db:
+            cur=db.execute("UPDATE repairs SET state='queued',owner=NULL,lease=NULL,error=? WHERE id=? AND state='claimed' AND owner=?",
+                           (reason[:2000],repair,owner))
+            if cur.rowcount!=1:
+                raise ValueError("No matching claim")
+        return {"released":repair}
+
+    def reconcile_repairs(self):
+        with self.db() as db:
+            rows=db.execute("SELECT * FROM repairs WHERE state='verifying'").fetchall()
+        for row in rows:
+            run=self.run_status(row["run"])
+            if run["state"] in ("queued","running"):
+                continue
+            try:
+                self.verify_fix(row["issue"],row["run"])
+                state,error="verified",None
+            except ValueError as exc:
+                state,error="queued",str(exc)
+            with self.db() as db:
+                db.execute("UPDATE repairs SET state=?,owner=NULL,lease=NULL,error=? WHERE id=? AND state='verifying'",
+                           (state,error,row["id"]))
+
+    def create_pr(self, repair, branch):
+        from .remote import create_verified_pr
+        with self.db() as db:
+            row=db.execute("""SELECT q.*,i.project,i.title,i.reproduction,i.fix_sha FROM repairs q
+                JOIN issues i ON i.id=q.issue WHERE q.id=?""",(repair,)).fetchone()
+        if not row or row["state"]!="verified":
+            raise ValueError("Verified repair required")
+        p=self.project(row["project"])
+        if not p.get("github_pr"):
+            raise ValueError("GitHub PR creation is not enabled")
+        run=self.run_status(row["run"])
+        if run["state"]!="passed" or run["sha"]!=row["fix_sha"] or run["mode"]!="full":
+            raise ValueError("Full passing run at fix SHA required")
+        expected={c["id"]:self.fingerprint(p,c) for c in self.cases(p)}
+        actual={c["case_id"]:c["fingerprint"] for c in run["results"] if c["status"]=="passed"}
+        if expected!=actual:
+            raise ValueError("Test definitions changed; run full verification again")
+        url=create_verified_pr(p["github_pr"],branch,row["fix_sha"],row["title"],row["reproduction"],row["run"])
+        with self.db() as db:
+            db.execute("UPDATE repairs SET pr_url=? WHERE id=?",(url,repair))
+        return url
+
     def schedule_tick(self):
+        self.reconcile_repairs()
         for name, p in self.config["projects"].items():
             interval=int(p.get("schedule_interval_seconds",0))
-            if interval<=0:
+            if interval<=0 and p.get("nightly_utc_hour") is None:
                 continue
             current=int(time.time())
             with self.db() as db:
                 previous=db.execute("SELECT * FROM schedules WHERE project=?",(name,)).fetchone()
-            if previous and current-previous["checked"]<max(60,interval):
+            due=interval>0 and (not previous or current-previous["checked"]>=max(60,interval))
+            nightly=p.get("nightly_utc_hour")
+            day=time.strftime("%Y-%m-%d",time.gmtime())
+            with self.db() as db:
+                night=db.execute("SELECT day FROM nightly WHERE project=?",(name,)).fetchone()
+            night_due=nightly is not None and time.gmtime().tm_hour>=int(nightly) and (not night or night["day"]!=day)
+            if not due and not night_due:
                 continue
             last_sha=previous["sha"] if previous else None
             last_run=previous["run"] if previous else None
             error=None
             try:
+                if p.get("remote"):
+                    self.sync(name)
                 sha=self.resolve(name)
-                if sha!=last_sha:
+                if night_due:
+                    self.scan(name,sha,50)
+                    result=self.enqueue(name,sha)
+                    last_sha,last_run=sha,result["run"]
+                    with self.db() as db:
+                        db.execute("INSERT OR REPLACE INTO nightly VALUES(?,?,?)",(name,day,last_run))
+                elif due and sha!=last_sha:
                     self.scan(name,sha,50)
                     result=self.enqueue(name,sha,mode="recent",base=last_sha) if last_sha and p.get("schedule_mode")=="recent" else self.enqueue(name,sha)
                     last_sha=sha
@@ -331,7 +459,8 @@ class Ledger:
                 self.wake.clear()
                 continue
             try:
-                self.execute(r)
+                with self.run_lock:
+                    self.execute(r)
             except Exception as exc:
                 with self.db() as db:
                     db.execute("UPDATE runs SET state='error',finished=?,error=? WHERE id=?",(now(),str(exc),r["id"]))
@@ -408,3 +537,9 @@ class Ledger:
                     service_log.close()
         with self.db() as db:
             db.execute("UPDATE runs SET state=?,finished=? WHERE id=?",("failed" if failed else "passed",now(),run))
+        if p.get("auto_queue_repairs"):
+            for result in self.run_status(run)["results"]:
+                if result["status"]=="failed":
+                    issue=self.report_issue(run,result["case_id"],"Failed: "+result["case_id"],
+                                            "Reproduce using recorded run "+run)
+                    self.queue_repair(issue)

@@ -20,6 +20,41 @@ def create_mcp(ledger):
         return list(ledger.config["projects"])
 
     @mcp.tool()
+    def qa_sync(project:str) -> dict:
+        """Fetch operator-configured public GitHub mirror."""
+        return ledger.sync(project)
+
+    @mcp.tool()
+    def qa_repairs(project:str) -> list:
+        """List durable repair queue and verification status."""
+        return ledger.repairs(project)
+
+    @mcp.tool()
+    def qa_queue_repair(issue:str) -> dict:
+        """Queue an existing issue for a coding agent."""
+        return ledger.queue_repair(issue)
+
+    @mcp.tool()
+    def qa_claim_repair(project:str,owner:str) -> dict|None:
+        """Claim next repair for one hour; use a unique agent ID."""
+        return ledger.claim_repair(project,owner)
+
+    @mcp.tool()
+    def qa_release_repair(repair:str,owner:str,reason:str) -> dict:
+        """Return a blocked repair to queue."""
+        return ledger.release_repair(repair,owner,reason)
+
+    @mcp.tool()
+    def qa_submit_repair(repair:str,owner:str,ref:str) -> dict:
+        """Submit a committed descendant fix and automatically queue full verification."""
+        return ledger.submit_repair(repair,owner,ref)
+
+    @mcp.tool()
+    def qa_create_pr(repair:str,branch:str) -> str:
+        """Open a draft PR for a verified fix if operator enabled GitHub and provided a token."""
+        return ledger.create_pr(repair,branch)
+
+    @mcp.tool()
     def qa_scan_commits(project:str,ref:str|None=None,limit:int=50) -> list:
         """Scan first-parent commit history; identify mapped and unmapped changes."""
         return ledger.scan(project,ref,limit)
