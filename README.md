@@ -80,3 +80,9 @@ python -m unittest discover -s tests -p browser_smoke.py -v
 ## Gajae profile
 
 Copy profiles/gajae.json to config.json for a profile using the actual isolated launcher and full verify command. The image includes Rust 1.85.1. The profile is not yet validated end to end against Gajae. With allow_generated_browser_tests enabled, qa_add_browser_test appends new browser scenarios; existing definitions cannot be overwritten via MCP.
+
+## Dashboard and scheduled reviews
+
+Open the same HTTP server at / (not /mcp) in your browser. Use username qa and the QA_TOKEN as the password. The read-only dashboard shows feature status, issues, commits and downloadable evidence. Use a trusted private connection or TLS.
+
+Set schedule_interval_seconds (minimum effective interval 60 seconds) on a configured project to automatically queue a review when its configured Git ref changes. Set schedule_mode to recent to target changed features, or leave it unset for full tests. Source checkouts must be updated externally. Schedules are disabled by default, and do not automatically fix or merge commits.

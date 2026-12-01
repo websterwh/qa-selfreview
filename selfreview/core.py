@@ -62,6 +62,7 @@ class Ledger:
               CREATE TABLE IF NOT EXISTS results(run TEXT, case_id TEXT, feature TEXT,
                   fingerprint TEXT, status TEXT, evidence TEXT, started TEXT, finished TEXT,
                   PRIMARY KEY(run,case_id));
+              CREATE TABLE IF NOT EXISTS schedules(project TEXT PRIMARY KEY, sha TEXT, checked INTEGER, run TEXT, error TEXT);
               CREATE TABLE IF NOT EXISTS generated_tests(project TEXT, id TEXT, definition TEXT, PRIMARY KEY(project,id));
               CREATE TABLE IF NOT EXISTS issues(id TEXT PRIMARY KEY, project TEXT,
                   feature TEXT, title TEXT, reproduction TEXT, failing_run TEXT,
@@ -277,6 +278,48 @@ class Ledger:
             f.seek(max(0,path.stat().st_size-65536))
             return f.read().decode("utf-8",errors="replace")
 
+    def schedule_tick(self):
+        for name, p in self.config["projects"].items():
+            interval=int(p.get("schedule_interval_seconds",0))
+            if interval<=0:
+                continue
+            current=int(time.time())
+            with self.db() as db:
+                previous=db.execute("SELECT * FROM schedules WHERE project=?",(name,)).fetchone()
+            if previous and current-previous["checked"]<max(60,interval):
+                continue
+            last_sha=previous["sha"] if previous else None
+            last_run=previous["run"] if previous else None
+            error=None
+            try:
+                sha=self.resolve(name)
+                if sha!=last_sha:
+                    self.scan(name,sha,50)
+                    result=self.enqueue(name,sha,mode="recent",base=last_sha) if last_sha and p.get("schedule_mode")=="recent" else self.enqueue(name,sha)
+                    last_sha=sha
+                    last_run=result["run"]
+            except Exception as exc:
+                error=str(exc)
+            with self.db() as db:
+                db.execute("INSERT INTO schedules VALUES(?,?,?,?,?) ON CONFLICT(project) DO UPDATE SET sha=excluded.sha,checked=excluded.checked,run=excluded.run,error=excluded.error",
+                           (name,last_sha,current,last_run,error))
+
+    def scheduler(self):
+        while True:
+            try:
+                self.schedule_tick()
+            except Exception:
+                import logging
+                logging.exception("Scheduler tick failed")
+            time.sleep(15)
+
+    def commit_history(self, project, limit=50):
+        self.project(project)
+        with self.db() as db:
+            return [{**dict(r),"files":json.loads(r["files"]),"features":json.loads(r["features"])}
+                    for r in db.execute("SELECT * FROM commits WHERE project=? ORDER BY discovered DESC,rowid ASC LIMIT ?",
+                                        (project,min(max(limit,1),500)))]
+
     def worker(self):
         while True:
             with self.db() as db:
@@ -295,7 +338,7 @@ class Ledger:
                     db.execute("UPDATE results SET status='blocked',finished=? WHERE run=? AND status IN ('queued','running')",(now(),r["id"]))
 
     def execute(self,r):
-        from .browser import browser_test, wait_ready
+        from .browser import browser_test, wait_ready, ensure_port_free
         run = r["id"]
         plan = json.loads(r["plan"])
         p = plan["project"]
@@ -342,6 +385,7 @@ class Ledger:
                         elif c["kind"]=="browser":
                             s=p["service"]
                             if service is None:
+                                ensure_port_free(s["url"])
                                 service_log=open(evidence/"service.log","wb")
                                 service=subprocess.Popen(s["argv"],cwd=root,env=env,stdout=service_log,stderr=subprocess.STDOUT,start_new_session=True)
                                 wait_ready(s["url"],service,int(s.get("ready_timeout",120)))

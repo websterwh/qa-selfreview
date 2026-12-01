@@ -1,5 +1,6 @@
 """MCP stdio or authenticated Streamable HTTP; one supervisor per data directory."""
 import argparse
+import base64
 import fcntl
 import hmac
 import json
@@ -22,6 +23,11 @@ def create_mcp(ledger):
     def qa_scan_commits(project:str,ref:str|None=None,limit:int=50) -> list:
         """Scan first-parent commit history; identify mapped and unmapped changes."""
         return ledger.scan(project,ref,limit)
+
+    @mcp.tool()
+    def qa_commit_history(project:str,limit:int=50) -> list:
+        """Read persisted commit ledger, including paths and mapped features."""
+        return ledger.commit_history(project,limit)
 
     @mcp.tool()
     def qa_coverage(project:str,ref:str|None=None) -> dict:
@@ -76,15 +82,23 @@ def create_mcp(ledger):
     return mcp
 
 class Bearer:
-    def __init__(self,app,token):
+    def __init__(self,app,token,ledger):
         self.app=app
+        self.ledger=ledger
         self.expected=("Bearer "+token).encode()
+        self.basic=b"Basic "+base64.b64encode(("qa:"+token).encode())
     async def __call__(self,scope,receive,send):
         if scope["type"]=="http":
             headers=dict(scope["headers"])
-            if not hmac.compare_digest(headers.get(b"authorization",b""),self.expected):
-                await send({"type":"http.response.start","status":401,"headers":[(b"content-type",b"text/plain"),(b"www-authenticate",b"Bearer")]})
+            dashboard=scope.get("path")=="/" or scope.get("path","").startswith("/evidence/")
+            provided=headers.get(b"authorization",b"")
+            if not hmac.compare_digest(provided,self.expected) and not (dashboard and hmac.compare_digest(provided,self.basic)):
+                await send({"type":"http.response.start","status":401,"headers":[(b"content-type",b"text/plain"),(b"www-authenticate",b'Basic realm="QA SelfReview"' if dashboard else b"Bearer")]})
                 await send({"type":"http.response.body","body":b"Unauthorized"})
+                return
+            if dashboard:
+                from .dashboard import response
+                await response(self.ledger,scope,receive,send)
                 return
         await self.app(scope,receive,send)
 
@@ -109,11 +123,12 @@ def main():
     ledger=Ledger(json.loads(Path(args.config).read_text()),data)
     mcp=create_mcp(ledger)
     threading.Thread(target=ledger.worker,daemon=True).start()
+    threading.Thread(target=ledger.scheduler,daemon=True).start()
     if args.transport=="stdio":
         mcp.run()
     else:
         import uvicorn
-        uvicorn.run(Bearer(mcp.streamable_http_app(),token),host=args.host,port=args.port)
+        uvicorn.run(Bearer(mcp.streamable_http_app(),token,ledger),host=args.host,port=args.port)
 
 if __name__=="__main__":
     main()

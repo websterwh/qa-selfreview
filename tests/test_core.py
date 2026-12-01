@@ -59,6 +59,13 @@ class LedgerTests(unittest.TestCase):
         self.assertIn("ui",[c["id"] for c in self.ledger.status("demo")["cases"]])
         with self.assertRaises(ValueError):
             self.ledger.add_browser_test("demo","ui","demo",steps)
+    def test_scheduler(self):
+        p=self.config["projects"]["demo"]
+        p["schedule_interval_seconds"]=60
+        self.ledger.schedule_tick()
+        self.ledger.schedule_tick()
+        self.assertEqual(len(self.ledger.history("demo")),1)
+        self.assertEqual(len(self.ledger.commit_history("demo")),1)
     def test_restart(self):
         run=self.ledger.enqueue("demo")["run"]
         with self.ledger.db() as db:

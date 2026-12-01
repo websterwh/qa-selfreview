@@ -1,12 +1,23 @@
 """Deterministic browser steps, isolated browser context, trace and screenshot."""
 import json
 import time
+import socket
 from urllib.parse import urljoin, urlsplit
 from urllib.request import urlopen
 
 def origin(url):
     u=urlsplit(url)
     return (u.scheme,u.hostname,u.port or (443 if u.scheme=="https" else 80))
+
+def ensure_port_free(url):
+    host=origin(url)[1]
+    if host not in ("localhost","127.0.0.1","::1"):
+        raise ValueError("Test service must be on loopback")
+    try:
+        with socket.create_connection((host,origin(url)[2]),timeout=1):
+            raise RuntimeError("Test port is already occupied; refusing to test another instance")
+    except OSError:
+        pass
 
 def wait_ready(url, proc, timeout):
     if origin(url)[1] not in ("localhost","127.0.0.1","::1"):
@@ -84,6 +95,10 @@ def browser_test(base,c,evidence):
         except Exception as exc:
             error=str(exc)
         finally:
+            try:
+                events.append({"accessibility_snapshot":page.locator("body").aria_snapshot(timeout=5000)[:40000]})
+            except Exception:
+                pass
             try:
                 page.screenshot(path=str(evidence/files[0]),timeout=5000)
             except Exception:

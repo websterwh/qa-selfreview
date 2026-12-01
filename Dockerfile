@@ -1,5 +1,6 @@
 FROM node:22-bookworm-slim AS node
 FROM rust:1.85.1-bookworm AS rust
+RUN rustup component add clippy rustfmt
 FROM mcr.microsoft.com/playwright/python:v1.55.0-noble
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=rust /usr/local/cargo/bin /usr/local/cargo/bin
