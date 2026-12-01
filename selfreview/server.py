@@ -12,7 +12,7 @@ from .core import Ledger
 
 def create_mcp(ledger):
     from mcp.server.fastmcp import FastMCP
-    mcp=FastMCP("QA SelfReview",stateless_http=True,json_response=True)
+    mcp=FastMCP("QA SelfReview",host="0.0.0.0",stateless_http=True,json_response=True)
 
     @mcp.tool()
     def qa_projects() -> list[str]:

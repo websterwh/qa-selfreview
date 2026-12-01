@@ -27,7 +27,7 @@ qa-selfreview --transport http
 MCP endpoint: `http://127.0.0.1:8765/mcp`. Set the client to **Streamable HTTP** with header `Authorization: Bearer <QA_TOKEN>`. If Gajae runs in Docker, use the supervisor's private network hostname instead of loopback. Do not expose the endpoint to the public Internet; use TLS if crossing machines. Alternatively configure an MCP stdio server with executable `qa-selfreview` and args `--config /absolute/config.json --data /absolute/data`. Use only one supervisor per ledger. HTTP mode continues queued work between agent sessions; stdio ends with the client.
 
 ## Docker
-Copy config.example.json to config.json. Set QA_REPOS to the host directory containing your source checkout(s) and QA_TOKEN to a random 32+ character secret, then run `docker compose up -d --build`. The default port is published only to loopback. Put Gajae and the supervisor on a shared private Docker network for container-to-container access. The volume persists the ledger and evidence. The generic Docker image contains Python, Chromium, Git and Node 22. Gajae's Rust/Bun/native toolchain may require a derived image or a local installation; its example configuration is not a validated full Gajae deployment.
+Copy config.example.json to config.json. Set QA_REPOS to the host directory containing your source checkout(s) and QA_TOKEN to a random 32+ character secret, then run `docker compose up -d --build`. The default port is published only to loopback. Put Gajae and the supervisor on a shared private Docker network for container-to-container access. The volume persists the ledger and evidence. The Docker image includes Python, Chromium, Git, Node 22 and Rust 1.85.1. Gajae's remaining native dependencies may require a derived image. Its integration has not yet been validated end to end.
 
 ## Browser scenario example
 
@@ -67,7 +67,7 @@ The supervisor intentionally does not edit or merge production code, accept arbi
 ## Remaining work
 - Gajae-specific isolated launcher, deterministic mock provider, and comprehensive real browser regression scenarios.
 - Interactive exploratory browser tools (or external Playwright MCP); generated test registration with review.
-- Web dashboard, scheduled commit fetch/reviews, PR creation, automatic repair orchestration and notification.
+- Automatic commit fetching, PR creation, automatic repair orchestration and notification.
 - Artifact retention, cancellation, stronger per-run isolation and resource limits, real OIDC/provider tests.
 - End-to-end validation against an actual deployed Gajae.
 
