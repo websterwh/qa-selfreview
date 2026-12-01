@@ -100,3 +100,7 @@ The local mock provider supports OpenAI Chat Completions (streaming and non-stre
 ## Real Gajae integration CI
 
 The Gajae real browser integration workflow builds the supervisor image, fetches Gajae into a disposable mirror, launches the isolated app, runs six real browser scenarios, and uploads evidence. It is also manually runnable. This workflow is independent of the unit/browser-fixture CI. Managed mirror users can omit QA_REPOS; local checkout users can still mount their source directory. The repair queue is also visible in the dashboard. No production credentials are required for the integration workflow.
+
+## Cancellation and evidence retention
+
+Use qa_cancel_run to cancel queued jobs or stop a running command at a safe boundary. Browser actions finish their bounded steps before cancellation. Set top-level evidence_retention_days for optional cleanup of old terminal-run files; ledger rows and issue/fix evidence are retained.

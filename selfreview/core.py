@@ -36,15 +36,26 @@ def stop_process(proc):
     except ProcessLookupError:
         pass
 
-def command(argv, cwd, env, logfile, timeout):
+def command(argv, cwd, env, logfile, timeout, cancelled=lambda:False):
     with open(logfile, "wb") as log:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=log,
                                 stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            return proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
+            deadline=time.monotonic()+timeout
+            while True:
+                if cancelled():
+                    stop_process(proc)
+                    return 130
+                remaining=deadline-time.monotonic()
+                if remaining<=0:
+                    stop_process(proc)
+                    return 124
+                try:
+                    return proc.wait(timeout=min(0.5,remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
             stop_process(proc)
-            return 124
 
 class Ledger:
     def __init__(self, config, data):
@@ -55,6 +66,7 @@ class Ledger:
         self.wake = threading.Event()
         self.run_lock = threading.Lock()
         self.repo_lock = threading.RLock()
+        self.cancelled = set()
         with self.db() as db:
             db.executescript("""
               CREATE TABLE IF NOT EXISTS commits(project TEXT, sha TEXT, subject TEXT,
@@ -436,6 +448,8 @@ class Ledger:
         while True:
             try:
                 self.schedule_tick()
+                if self.config.get("evidence_retention_days"):
+                    self.prune_evidence(self.config["evidence_retention_days"])
             except Exception:
                 import logging
                 logging.exception("Scheduler tick failed")
@@ -448,9 +462,42 @@ class Ledger:
                     for r in db.execute("SELECT * FROM commits WHERE project=? ORDER BY discovered DESC,rowid ASC LIMIT ?",
                                         (project,min(max(limit,1),500)))]
 
+    def cancel(self, run):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            r=db.execute("SELECT state FROM runs WHERE id=?",(run,)).fetchone()
+            if not r or r["state"] not in ("queued","running"):
+                raise ValueError("Run is not active")
+            if r["state"]=="queued":
+                db.execute("UPDATE runs SET state='cancelled',finished=? WHERE id=?",(now(),run))
+                db.execute("UPDATE results SET status='cancelled',finished=? WHERE run=?",(now(),run))
+            else:
+                self.cancelled.add(run)
+        return {"run":run,"cancel_requested":True}
+
+    def finish_cancelled(self,run):
+        with self.db() as db:
+            db.execute("UPDATE runs SET state='cancelled',finished=?,error=NULL WHERE id=?",(now(),run))
+            db.execute("UPDATE results SET status='cancelled',finished=? WHERE run=? AND status IN ('queued','running')",(now(),run))
+        self.cancelled.discard(run)
+
+    def prune_evidence(self, days):
+        cutoff=time.time()-max(1,int(days))*86400
+        with self.db() as db:
+            protected={r[0] for r in db.execute("SELECT failing_run FROM issues UNION SELECT verifying_run FROM issues WHERE verifying_run IS NOT NULL")}
+            rows=db.execute("SELECT id FROM runs WHERE state NOT IN ('queued','running')").fetchall()
+        removed=0
+        for row in rows:
+            path=self.data/"evidence"/row["id"]
+            if row["id"] not in protected and path.is_dir() and not path.is_symlink() and path.stat().st_mtime<cutoff:
+                shutil.rmtree(path)
+                removed+=1
+        return removed
+
     def worker(self):
         while True:
             with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
                 r = db.execute("SELECT * FROM runs WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
                 if r:
                     db.execute("UPDATE runs SET state='running' WHERE id=?",(r["id"],))
@@ -460,8 +507,14 @@ class Ledger:
                 continue
             try:
                 with self.run_lock:
-                    self.execute(r)
+                    if r["id"] in self.cancelled:
+                        self.finish_cancelled(r["id"])
+                    else:
+                        self.execute(r)
             except Exception as exc:
+                if r["id"] in self.cancelled:
+                    self.finish_cancelled(r["id"])
+                    continue
                 with self.db() as db:
                     db.execute("UPDATE runs SET state='error',finished=?,error=? WHERE id=?",(now(),str(exc),r["id"]))
                     db.execute("UPDATE results SET status='blocked',finished=? WHERE run=? AND status IN ('queued','running')",(now(),r["id"]))
@@ -469,6 +522,7 @@ class Ledger:
     def execute(self,r):
         from .browser import browser_test, wait_ready, ensure_port_free
         run = r["id"]
+        cancelled=lambda:run in self.cancelled
         plan = json.loads(r["plan"])
         p = plan["project"]
         evidence = self.data/"evidence"/run
@@ -487,15 +541,15 @@ class Ledger:
                         "GIT_CONFIG_VALUE_0":str(Path(p["repo"]).resolve())})
             env.update(p.get("env",{}))
             if command(["git","clone","--no-local","--",str(Path(p["repo"]).resolve()),str(root)],
-                       tmp,env,evidence/"clone.log",180):
+                       tmp,env,evidence/"clone.log",180,cancelled):
                 raise RuntimeError("Clone failed; inspect clone.log")
-            if command(["git","checkout","--detach",r["sha"]],root,env,evidence/"checkout.log",90):
+            if command(["git","checkout","--detach",r["sha"]],root,env,evidence/"checkout.log",90,cancelled):
                 raise RuntimeError("Checkout failed; inspect checkout.log")
             if git(root,"rev-parse","HEAD")!=r["sha"]:
                 raise RuntimeError("Checkout SHA mismatch")
             timeout = int(p.get("timeout",1800))
             for n,argv in enumerate(p.get("setup",[])):
-                if command(argv,root,env,evidence/f"setup-{n}.log",timeout):
+                if command(argv,root,env,evidence/f"setup-{n}.log",timeout,cancelled):
                     raise RuntimeError(f"Setup {n} failed; inspect setup-{n}.log")
             from .mock_provider import start_mock
             mock=start_mock(p,home)
@@ -504,13 +558,15 @@ class Ledger:
             failed = False
             try:
                 for c in plan["tests"]:
+                    if cancelled():
+                        break
                     cid=c["id"]
                     with self.db() as db:
                         db.execute("UPDATE results SET status='running',started=? WHERE run=? AND case_id=?",(now(),run,cid))
                     try:
                         if c["kind"]=="command":
                             name=cid+".log"
-                            code=command(c["argv"],root,env,evidence/name,int(c.get("timeout",timeout)))
+                            code=command(c["argv"],root,env,evidence/name,int(c.get("timeout",timeout)),cancelled)
                             result={"exit_code":code,"files":[name]}
                             ok=code==0
                         elif c["kind"]=="browser":
@@ -540,6 +596,9 @@ class Ledger:
                 if mock:
                     mock.shutdown()
                     mock.server_close()
+        if cancelled():
+            self.finish_cancelled(run)
+            return
         with self.db() as db:
             db.execute("UPDATE runs SET state=?,finished=? WHERE id=?",("failed" if failed else "passed",now(),run))
         with self.db() as db:

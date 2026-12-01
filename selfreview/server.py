@@ -117,6 +117,11 @@ def create_mcp(ledger):
         return ledger.enqueue(project,ref,mode,case_ids,base)
 
     @mcp.tool()
+    def qa_cancel_run(run:str) -> dict:
+        """Cancel queued tests or request running tests stop at the next safe boundary."""
+        return ledger.cancel(run)
+
+    @mcp.tool()
     def qa_run_status(run:str) -> dict:
         """Poll durable status and test evidence filenames."""
         return ledger.run_status(run)

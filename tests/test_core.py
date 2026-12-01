@@ -79,6 +79,12 @@ class LedgerTests(unittest.TestCase):
         self.ledger.schedule_tick()
         self.assertEqual(len(self.ledger.history("demo")),1)
         self.assertEqual(len(self.ledger.commit_history("demo")),1)
+    def test_cancel_queued(self):
+        run=self.ledger.enqueue("demo")["run"]
+        self.ledger.cancel(run)
+        result=self.ledger.run_status(run)
+        self.assertEqual(result["state"],"cancelled")
+        self.assertEqual(result["results"][0]["status"],"cancelled")
     def test_restart(self):
         run=self.ledger.enqueue("demo")["run"]
         with self.ledger.db() as db:
