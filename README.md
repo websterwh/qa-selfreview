@@ -1,6 +1,6 @@
 # QA SelfReview
 
-Standalone, repository-agnostic QA supervisor for Gajae and other MCP clients. **Initial MVP**, not a complete autonomous QA platform.
+Standalone, repository-agnostic QA supervisor for Gajae and other MCP clients. A working QA supervisor with an expanding Gajae regression profile. The host harness supplies the coding agent.
 
 ## What works by design
 - Scan first-parent Git commits and map changed paths to configured features.
@@ -11,7 +11,7 @@ Standalone, repository-agnostic QA supervisor for Gajae and other MCP clients. *
 - Expose coverage, history and evidence via MCP. No tool permits an agent to set a test result manually.
 
 ## Start locally (Linux)
-Clone the source project separately and keep it updated (the supervisor does not fetch automatically). Install its required build tools. Then:
+Use a managed remote for automatic fetches or clone the source project separately and keep that checkout updated. Install its required build tools. Then:
 
 ```sh
 python3 -m venv .venv
@@ -65,11 +65,11 @@ This is a generic frontend example, not a Gajae server configuration. For Gajae,
 The supervisor intentionally does not edit or merge production code, accept arbitrary shell strings, fetch private credentials, or allow an agent to rewrite the ledger. Tests/config/source repositories must still be trusted: their executable code runs as the supervisor OS user inside the deployment boundary. Use a dedicated non-root container or VM, no Docker socket, no production secrets or writable source mounts, and network/resource restrictions appropriate to your threat model. This is not a sandbox for hostile commits.
 
 ## Remaining work
-- Gajae-specific isolated launcher, deterministic mock provider, and comprehensive real browser regression scenarios.
-- Interactive exploratory browser tools (or external Playwright MCP); generated test registration with review.
-- Automatic commit fetching, PR creation, automatic repair orchestration and notification.
-- Artifact retention, cancellation, stronger per-run isolation and resource limits, real OIDC/provider tests.
-- End-to-end validation against an actual deployed Gajae.
+- Expand and verify the Gajae-specific messaging, queueing, compaction, browser, auth and provider test suite.
+- Test mock model registration and actual Gajae SDK requests, including tool calls.
+- Host-specific scheduling of coding agents and notifications; the supervisor already supports a durable repair queue and gated draft PRs.
+- Stronger per-run security isolation, resource limits, and real OIDC/provider test fixtures.
+- Complete real Gajae integration validation.
 
 ## Development
 ```sh
@@ -85,7 +85,7 @@ Copy profiles/gajae.json to config.json for a profile using the actual isolated 
 
 Open the same HTTP server at / (not /mcp) in your browser. Use username qa and the QA_TOKEN as the password. The read-only dashboard shows feature status, issues, commits and downloadable evidence. Use a trusted private connection or TLS.
 
-Set schedule_interval_seconds (minimum effective interval 60 seconds) on a configured project to automatically queue a review when its configured Git ref changes. Set schedule_mode to recent to target changed features, or leave it unset for full tests. Source checkouts must be updated externally. Schedules are disabled by default, and do not automatically fix or merge commits.
+Set schedule_interval_seconds (minimum effective interval 60 seconds) on a configured project to automatically queue a review when its configured Git ref changes. Set schedule_mode to recent to target changed features, or leave it unset for full tests. Local checkouts must be updated externally; configured managed mirrors fetch automatically. Schedules are disabled by default, and do not automatically fix or merge commits.
 
 ## Managed mirrors and repair queue
 
@@ -104,3 +104,7 @@ The Gajae real browser integration workflow builds the supervisor image, fetches
 ## Cancellation and evidence retention
 
 Use qa_cancel_run to cancel queued jobs or stop a running command at a safe boundary. Browser actions finish their bounded steps before cancellation. Set top-level evidence_retention_days for optional cleanup of old terminal-run files; ledger rows and issue/fix evidence are retained.
+
+## Feature registry and exact commit review
+
+Enable allow_generated_features to let a reviewing agent append feature definitions and explicit acceptance criteria. qa_register_feature creates a new feature; qa_definitions lists all feature/test definitions; qa_commit_status reports affected features, unmatched paths, exact-SHA test counts and run history. Broad feature paths and passing test cases are not proof of unregistered behaviors. The Gajae profile now explicitly lists queued messages, Chat/Code switching, /btw, compaction, file mentions, /tree, OIDC logout and sidebar sizing as acceptance gaps until meaningful tests are registered and pass.

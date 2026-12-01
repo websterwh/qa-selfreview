@@ -80,6 +80,7 @@ class Ledger:
               CREATE TABLE IF NOT EXISTS repairs(id TEXT PRIMARY KEY, issue TEXT UNIQUE, state TEXT, owner TEXT,
                   lease INTEGER, run TEXT, error TEXT, pr_url TEXT, created TEXT);
               CREATE TABLE IF NOT EXISTS schedules(project TEXT PRIMARY KEY, sha TEXT, checked INTEGER, run TEXT, error TEXT);
+              CREATE TABLE IF NOT EXISTS generated_features(project TEXT, id TEXT, definition TEXT, PRIMARY KEY(project,id));
               CREATE TABLE IF NOT EXISTS generated_tests(project TEXT, id TEXT, definition TEXT, PRIMARY KEY(project,id));
               CREATE TABLE IF NOT EXISTS issues(id TEXT PRIMARY KEY, project TEXT,
                   feature TEXT, title TEXT, reproduction TEXT, failing_run TEXT,
@@ -103,6 +104,10 @@ class Ledger:
     def project(self, name):
         try:
             p = dict(self.config["projects"][name])
+            if p.get("allow_generated_features"):
+                with self.db() as db:
+                    extra=[json.loads(r["definition"]) for r in db.execute("SELECT definition FROM generated_features WHERE project=? ORDER BY id",(name,))]
+                p["features"]=p.get("features",[])+extra
             if p.get("allow_generated_browser_tests"):
                 with self.db() as db:
                     extra = [json.loads(r["definition"]) for r in db.execute("SELECT definition FROM generated_tests WHERE project=? ORDER BY id",(name,))]
@@ -159,6 +164,51 @@ class Ledger:
             raise ValueError("Test IDs must be unique safe identifiers")
         return cases
 
+    def add_feature(self,project,feature_id,description,paths,acceptance):
+        p=self.project(project)
+        if not p.get("allow_generated_features"):
+            raise ValueError("Operator has not enabled feature registration")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}",feature_id) or feature_id in {f["id"] for f in p.get("features",[])}:
+            raise ValueError("Feature ID invalid or already registered")
+        if not description or len(description)>4000 or not isinstance(paths,list) or not 1<=len(paths)<=50:
+            raise ValueError("Provide description and 1–50 path globs")
+        if not all(isinstance(x,str) and 0<len(x)<=400 for x in paths):
+            raise ValueError("Invalid path glob")
+        if not isinstance(acceptance,list) or not 1<=len(acceptance)<=30 or not all(isinstance(x,str) and 0<len(x)<=2000 for x in acceptance):
+            raise ValueError("Provide explicit acceptance criteria")
+        feature={"id":feature_id,"description":description,"paths":paths,"acceptance":acceptance}
+        with self.db() as db:
+            db.execute("INSERT INTO generated_features VALUES(?,?,?)",(project,feature_id,json.dumps(feature)))
+        return feature
+
+    def definitions(self,project):
+        p=self.project(project)
+        return {"features":p.get("features",[]),"tests":self.cases(p)}
+
+    def commit_status(self,project,ref=None):
+        p=self.project(project)
+        sha=self.resolve(project,ref)
+        with self.db() as db:
+            commit=db.execute("SELECT * FROM commits WHERE project=? AND sha=?",(project,sha)).fetchone()
+        if not commit:
+            self.scan(project,sha,1)
+            with self.db() as db:
+                commit=db.execute("SELECT * FROM commits WHERE project=? AND sha=?",(project,sha)).fetchone()
+        coverage=self.status(project,sha)
+        mapped=json.loads(commit["features"])
+        # Map against current feature registry, even when new features were added after scanning.
+        files=json.loads(commit["files"])
+        mapped=sorted(f["id"] for f in p.get("features",[]) if any(fnmatch.fnmatch(path,pat) for path in files for pat in f.get("paths",[])))
+        affected=[f for f in coverage["features"] if f["id"] in mapped]
+        unmapped=[path for path in files if not any(fnmatch.fnmatch(path,pat) for f in p.get("features",[]) for pat in f.get("paths",[]))]
+        cases=coverage["cases"]
+        counts={state:sum(c["status"]==state for c in cases) for state in sorted({c["status"] for c in cases})}
+        with self.db() as db:
+            runs=[dict(r) for r in db.execute("SELECT id,mode,state,created,finished FROM runs WHERE project=? AND sha=? ORDER BY rowid DESC",(project,sha))]
+        return {"sha":sha,"subject":commit["subject"],"files":files,"unmapped_files":unmapped,
+                "affected_features":affected,"case_counts":counts,"runs":runs,
+                "affected_verified":bool(affected) and not unmapped and all(f["status"]=="verified" for f in affected)}
+
     def add_browser_test(self, project, test_id, feature, steps):
         p = self.project(project)
         if not p.get("allow_generated_browser_tests") or not p.get("service"):
@@ -203,7 +253,7 @@ class Ledger:
             statuses = {c["status"] for c in selected}
             state = "untested" if not selected or statuses=={"untested"} else ("verified" if statuses=={"passed"} else
                     "failed" if "failed" in statuses else "incomplete")
-            features.append({"id":f["id"],"status":state,"cases":selected})
+            features.append({"id":f["id"],"description":f.get("description"),"acceptance":f.get("acceptance",[]),"status":state,"cases":selected})
         return {"project":project,"sha":sha,"features":features,"cases":cases}
 
     def enqueue(self, project, ref=None, mode="full", case_ids=None, base=None):

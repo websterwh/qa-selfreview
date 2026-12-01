@@ -109,6 +109,107 @@
             "server/services/*",
             "src/components/settings/*"
           ]
+        },
+        {
+          "id": "queued-messages",
+          "description": "Queued user messages are delivered once after the current run completes.",
+          "paths": [
+            "src/components/chat/*",
+            "server/modules/websocket/*",
+            "server/gjc-worker*"
+          ],
+          "acceptance": [
+            "Queue during a slow active run.",
+            "Observe automatic delivery once after completion.",
+            "Refresh during the queue and check persistence."
+          ]
+        },
+        {
+          "id": "chat-code-switching",
+          "description": "Switching between Chat and Code does not leave empty sessions.",
+          "paths": [
+            "src/components/sidebar/*",
+            "src/components/app/*",
+            "shared/conversationMode*"
+          ],
+          "acceptance": [
+            "Switch modes with no input.",
+            "Return without creating a persistent empty session.",
+            "Existing non-empty sessions remain accessible."
+          ]
+        },
+        {
+          "id": "side-chat",
+          "description": "Side chat works while the primary agent is running.",
+          "paths": [
+            "src/components/chat/*",
+            "server/gjc-worker*"
+          ],
+          "acceptance": [
+            "Open /btw during a slow primary run.",
+            "Receive a side response without queueing it as a primary message."
+          ]
+        },
+        {
+          "id": "context-compaction",
+          "description": "Manual and automatic compaction preserve usable conversation state.",
+          "paths": [
+            "server/gjc-bun-sdk*",
+            "src/components/chat/*"
+          ],
+          "acceptance": [
+            "Trigger /compact.",
+            "Confirm context usage and subsequent response."
+          ]
+        },
+        {
+          "id": "file-mentions",
+          "description": "Typing @ searches and selects workspace files.",
+          "paths": [
+            "src/components/chat/*",
+            "server/routes/*"
+          ],
+          "acceptance": [
+            "Type @ and a fixture filename.",
+            "Select matching file and confirm the attachment or mention."
+          ]
+        },
+        {
+          "id": "session-tree",
+          "description": "Session tree shows complete user-message history.",
+          "paths": [
+            "src/components/chat/*",
+            "server/gjc-transcript*"
+          ],
+          "acceptance": [
+            "Open /tree after refreshing a long session.",
+            "Confirm older user messages are present."
+          ]
+        },
+        {
+          "id": "oidc-logout",
+          "description": "Logout returns to app login without signing out the global identity provider.",
+          "paths": [
+            "server/routes/*",
+            "src/components/auth/*",
+            "src/components/settings/*"
+          ],
+          "acceptance": [
+            "Sign in using a dedicated QA identity provider.",
+            "Logout and verify app login is displayed without IdP global logout."
+          ]
+        },
+        {
+          "id": "sidebar-resize",
+          "description": "Both sidebar sizing and layout remain usable.",
+          "paths": [
+            "src/components/sidebar/*",
+            "src/components/agent-sidebar/*"
+          ],
+          "acceptance": [
+            "Resize sidebar.",
+            "Reload and check saved width and usable content."
+          ]
         }
       ],
       "tests": [
@@ -258,7 +359,8 @@
         "home_files": {
           ".gjc/agent/models.yml": "providers:\n  qa-mock:\n    baseUrl: http://127.0.0.1:8791/v1\n    api: openai-completions\n    apiKey: qa-test-only\n    models:\n      - id: qa-mock\n        name: QA Mock\n        reasoning: false\n        input: [text]\n        cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}\n        contextWindow: 32768\n        maxTokens: 4096\n"
         }
-      }
+      },
+      "allow_generated_features": true
     }
   }
 }

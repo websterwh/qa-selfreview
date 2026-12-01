@@ -92,6 +92,21 @@ def create_mcp(ledger):
         return ledger.create_pr(repair,branch)
 
     @mcp.tool()
+    def qa_register_feature(project:str,feature_id:str,description:str,paths:list[str],acceptance:list[str]) -> dict:
+        """Register a new feature and acceptance criteria; operator opt-in required."""
+        return ledger.add_feature(project,feature_id,description,paths,acceptance)
+
+    @mcp.tool()
+    def qa_definitions(project:str) -> dict:
+        """List the current feature registry and all test definitions."""
+        return ledger.definitions(project)
+
+    @mcp.tool()
+    def qa_commit_status(project:str,ref:str|None=None) -> dict:
+        """Show affected features, unmapped files, exact-commit test status and run history."""
+        return ledger.commit_status(project,ref)
+
+    @mcp.tool()
     def qa_scan_commits(project:str,ref:str|None=None,limit:int=50) -> list:
         """Scan first-parent commit history; identify mapped and unmapped changes."""
         return ledger.scan(project,ref,limit)

@@ -4,7 +4,7 @@ This repository implements a standalone QA supervisor. The coding agent is respo
 
 ## Review new changes
 1. Call qa_projects, qa_sync (if configured), qa_scan_commits and qa_coverage.
-2. Review commit diffs in your own target checkout. Treat unmapped changes and untested features as explicit gaps.
+2. Review commit diffs in your own target checkout. Treat unmapped changes and untested features as explicit gaps. Use qa_register_feature for new behaviors and qa_commit_status for exact-SHA coverage. Never mark a broad feature verified from an unrelated smoke test.
 3. Use qa_explore_start and poll qa_explore_status. Navigate using qa_explore_step, capture screenshots and record concrete assertions. Save meaningful reproducible scenarios using qa_explore_save, then close the exploration before queuing tests.
 4. Run selected tests for iteration; run full tests before claiming broad verification. Use qa_run_status and evidence. Never equate a successful build with feature correctness.
 

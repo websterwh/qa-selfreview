@@ -85,6 +85,14 @@ class LedgerTests(unittest.TestCase):
         result=self.ledger.run_status(run)
         self.assertEqual(result["state"],"cancelled")
         self.assertEqual(result["results"][0]["status"],"cancelled")
+    def test_dynamic_feature_and_commit_status(self):
+        p=self.config["projects"]["demo"]
+        p["allow_generated_features"]=True
+        self.ledger.add_feature("demo","new","new acceptance",["*.py"],["check the script"])
+        status=self.ledger.commit_status("demo")
+        self.assertEqual({f["id"] for f in status["affected_features"]},{"demo","new"})
+        self.assertFalse(status["affected_verified"])
+        self.assertEqual(status["case_counts"],{"untested":1})
     def test_restart(self):
         run=self.ledger.enqueue("demo")["run"]
         with self.ledger.db() as db:
